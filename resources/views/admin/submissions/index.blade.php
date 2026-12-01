@@ -191,6 +191,9 @@
                     <label for="modalAdminNotes" class="block text-sm font-medium text-slate-700 mb-1">Catatan Admin <span class="text-slate-400 font-normal">(opsional saat setuju, wajib jika ditolak)</span></label>
                     <textarea id="modalAdminNotes" name="admin_notes" rows="2" placeholder="Catatan hasil pemeriksaan fisik limbah..."
                               class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"></textarea>
+                    <p id="modalAdminNotesError" class="hidden text-xs text-red-600 mt-1 font-medium">
+                        Silakan isi Catatan Admin sebagai alasan penolakan setoran.
+                    </p>
                 </div>
 
                 <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200">
@@ -264,7 +267,10 @@ function openVerifyModal(data) {
     }
 
     document.getElementById('modalGrade').value = 'A';
-    document.getElementById('modalAdminNotes').value = '';
+    const noteEl = document.getElementById('modalAdminNotes');
+    noteEl.value = '';
+    noteEl.classList.remove('border-red-500', 'ring-2', 'ring-red-200');
+    document.getElementById('modalAdminNotesError').classList.add('hidden');
     updatePointsPreview();
 
     const modal = document.getElementById('verifyModal');
@@ -296,13 +302,18 @@ function updatePointsPreview() {
 
 function submitReject() {
     const noteEl = document.getElementById('modalAdminNotes');
+    const errorEl = document.getElementById('modalAdminNotesError');
     const reason = noteEl.value.trim();
 
     if (!reason) {
-        alert('Silakan isi Catatan Admin sebagai alasan penolakan setoran.');
+        noteEl.classList.add('border-red-500', 'ring-2', 'ring-red-200');
+        errorEl.classList.remove('hidden');
         noteEl.focus();
         return;
     }
+
+    noteEl.classList.remove('border-red-500', 'ring-2', 'ring-red-200');
+    errorEl.classList.add('hidden');
 
     const rejectForm = document.getElementById('rejectForm');
     rejectForm.action = currentRejectUrl;
@@ -314,6 +325,18 @@ document.addEventListener('DOMContentLoaded', function () {
     document.getElementById('modalGrade').addEventListener('change', updatePointsPreview);
     document.getElementById('modalQuantity').addEventListener('input', updatePointsPreview);
     document.getElementById('modalWeightGrams').addEventListener('input', updatePointsPreview);
+    document.getElementById('modalAdminNotes').addEventListener('input', function () {
+        if (this.value.trim()) {
+            this.classList.remove('border-red-500', 'ring-2', 'ring-red-200');
+            document.getElementById('modalAdminNotesError').classList.add('hidden');
+        }
+    });
+    document.getElementById('verifyModal').addEventListener('click', function (e) {
+        if (e.target === this) closeVerifyModal();
+    });
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') closeVerifyModal();
+    });
 });
 </script>
 @endpush
