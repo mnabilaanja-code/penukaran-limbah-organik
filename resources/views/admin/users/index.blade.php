@@ -79,23 +79,25 @@
                                     Edit
                                 </button>
 
-                                <form action="{{ route('admin.users.toggle-status', $peserta) }}" method="POST" class="inline">
-                                    @csrf
-                                    @method('PATCH')
-                                    <button type="submit"
-                                            class="px-3 py-1.5 rounded-lg text-xs font-semibold transition {{ $peserta->is_active ? 'bg-yellow-100 text-yellow-800 hover:bg-yellow-200' : 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200' }}">
-                                        {{ $peserta->is_active ? 'Nonaktifkan' : 'Aktifkan' }}
-                                    </button>
-                                </form>
+                                <button type="button"
+                                        onclick="openToggleStatusModal({{ Js::from([
+                                            'name' => $peserta->name,
+                                            'is_active' => $peserta->is_active,
+                                            'url' => route('admin.users.toggle-status', $peserta),
+                                        ]) }})"
+                                        class="px-3 py-1.5 rounded-lg text-xs font-semibold transition {{ $peserta->is_active ? 'bg-yellow-100 text-yellow-800 hover:bg-yellow-200' : 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200' }}">
+                                    {{ $peserta->is_active ? 'Nonaktifkan' : 'Aktifkan' }}
+                                </button>
 
-                                <form action="{{ route('admin.users.destroy', $peserta) }}" method="POST" class="inline"
-                                      onsubmit="return confirm('Yakin ingin menghapus akun peserta {{ addslashes($peserta->name) }}? Semua riwayat setoran & penukaran akan ikut terhapus.')">
-                                    @csrf
-                                    @method('DELETE')
-                                    <button type="submit" class="px-3 py-1.5 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 text-xs font-semibold transition">
-                                        Hapus
-                                    </button>
-                                </form>
+                                <button type="button"
+                                        onclick="openDeleteUserModal({{ Js::from([
+                                            'name' => $peserta->name,
+                                            'email' => $peserta->email,
+                                            'url' => route('admin.users.destroy', $peserta),
+                                        ]) }})"
+                                        class="px-3 py-1.5 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 text-xs font-semibold transition">
+                                    Hapus
+                                </button>
                             </div>
                         </td>
                     </tr>
@@ -117,7 +119,7 @@
 </div>
 
 <!-- Modal Tambah / Edit Peserta -->
-<div id="userModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4">
+<div id="userModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-[1px] p-4" onclick="if (event.target === this) closeUserModal()">
     <div class="bg-white rounded-2xl max-w-md w-full shadow-xl overflow-hidden">
         <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
             <h3 class="text-lg font-bold text-slate-900" id="userModalTitle">Tambah Peserta</h3>
@@ -177,10 +179,93 @@
         </form>
     </div>
 </div>
+
+<!-- Modal Konfirmasi Ubah Status Akun -->
+<div id="toggleStatusModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-[1px] p-4" onclick="if (event.target === this) closeToggleStatusModal()">
+    <div class="bg-white rounded-2xl max-w-md w-full shadow-xl overflow-hidden">
+        <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+            <h3 class="text-lg font-bold text-slate-900" id="toggleStatusTitle">Konfirmasi Status Akun</h3>
+            <button type="button" onclick="closeToggleStatusModal()" class="text-slate-400 hover:text-slate-600 text-xl leading-none">&times;</button>
+        </div>
+
+        <form id="toggleStatusForm" method="POST" class="p-6 space-y-4">
+            @csrf
+            @method('PATCH')
+
+            <div class="flex items-start space-x-3">
+                <div id="toggleStatusIconWrap" class="w-10 h-10 rounded-full flex items-center justify-center shrink-0 bg-yellow-100 text-yellow-700">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M5.07 19h13.86c1.54 0 2.5-1.67 1.73-3L13.73 4c-.77-1.33-2.69-1.33-3.46 0L3.34 16c-.77 1.33.19 3 1.73 3z" />
+                    </svg>
+                </div>
+                <p class="text-sm text-slate-600 leading-relaxed" id="toggleStatusMessage"></p>
+            </div>
+
+            <div class="flex justify-end space-x-2 pt-2 border-t border-slate-200">
+                <button type="button" onclick="closeToggleStatusModal()"
+                        class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50">
+                    Batal
+                </button>
+                <button type="submit" id="toggleStatusSubmitBtn" class="px-5 py-2 rounded-xl text-white text-sm font-semibold transition">
+                    Konfirmasi
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Modal Konfirmasi Hapus Peserta -->
+<div id="deleteUserModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-[1px] p-4" onclick="if (event.target === this) closeDeleteUserModal()">
+    <div class="bg-white rounded-2xl max-w-md w-full shadow-xl overflow-hidden">
+        <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+            <h3 class="text-lg font-bold text-slate-900">Hapus Akun Peserta</h3>
+            <button type="button" onclick="closeDeleteUserModal()" class="text-slate-400 hover:text-slate-600 text-xl leading-none">&times;</button>
+        </div>
+
+        <form id="deleteUserForm" method="POST" class="p-6 space-y-4">
+            @csrf
+            @method('DELETE')
+
+            <div class="flex items-start space-x-3">
+                <div class="w-10 h-10 rounded-full bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                    </svg>
+                </div>
+                <div class="text-sm text-slate-600 space-y-1.5">
+                    <p>Yakin ingin menghapus akun peserta <strong class="text-slate-900" id="deleteUserName">-</strong> (<span id="deleteUserEmail">-</span>)?</p>
+                    <p class="text-xs text-red-600 font-medium">Semua riwayat setoran limbah dan penukaran poin milik peserta ini akan ikut terhapus secara permanen.</p>
+                </div>
+            </div>
+
+            <div class="flex justify-end space-x-2 pt-2 border-t border-slate-200">
+                <button type="button" onclick="closeDeleteUserModal()"
+                        class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50">
+                    Batal
+                </button>
+                <button type="submit" class="px-5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold transition">
+                    Ya, Hapus Akun
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
 @endsection
 
 @push('scripts')
 <script>
+function showModal(id) {
+    const modal = document.getElementById(id);
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+}
+
+function hideModal(id) {
+    const modal = document.getElementById(id);
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+}
+
 function openCreateUserModal() {
     document.getElementById('userModalTitle').textContent = 'Tambah Peserta Baru';
     document.getElementById('userForm').action = "{{ route('admin.users.store') }}";
@@ -195,9 +280,7 @@ function openCreateUserModal() {
     document.getElementById('uPasswordLabel').textContent = 'Password (minimal 6 karakter)';
     document.getElementById('uIsActive').checked = true;
 
-    const modal = document.getElementById('userModal');
-    modal.classList.remove('hidden');
-    modal.classList.add('flex');
+    showModal('userModal');
 }
 
 function openEditUserModal(user) {
@@ -214,15 +297,65 @@ function openEditUserModal(user) {
     document.getElementById('uPasswordLabel').textContent = 'Password Baru (kosongkan jika tidak diubah)';
     document.getElementById('uIsActive').checked = !!user.is_active;
 
-    const modal = document.getElementById('userModal');
-    modal.classList.remove('hidden');
-    modal.classList.add('flex');
+    showModal('userModal');
 }
 
 function closeUserModal() {
-    const modal = document.getElementById('userModal');
-    modal.classList.add('hidden');
-    modal.classList.remove('flex');
+    hideModal('userModal');
 }
+
+function openToggleStatusModal(user) {
+    document.getElementById('toggleStatusForm').action = user.url;
+
+    const title = document.getElementById('toggleStatusTitle');
+    const message = document.getElementById('toggleStatusMessage');
+    const iconWrap = document.getElementById('toggleStatusIconWrap');
+    const submitBtn = document.getElementById('toggleStatusSubmitBtn');
+
+    if (user.is_active) {
+        title.textContent = 'Nonaktifkan Akun Peserta';
+        message.innerHTML = `Apakah Anda yakin ingin menonaktifkan akun <strong class="text-slate-900">${escapeHtml(user.name)}</strong>? Peserta tidak akan bisa login selama akun nonaktif.`;
+        iconWrap.className = 'w-10 h-10 rounded-full flex items-center justify-center shrink-0 bg-yellow-100 text-yellow-700';
+        submitBtn.className = 'px-5 py-2 rounded-xl bg-yellow-600 hover:bg-yellow-700 text-white text-sm font-semibold transition';
+        submitBtn.textContent = 'Ya, Nonaktifkan';
+    } else {
+        title.textContent = 'Aktifkan Akun Peserta';
+        message.innerHTML = `Aktifkan kembali akun <strong class="text-slate-900">${escapeHtml(user.name)}</strong> agar peserta dapat login dan bertransaksi kembali?`;
+        iconWrap.className = 'w-10 h-10 rounded-full flex items-center justify-center shrink-0 bg-emerald-100 text-emerald-700';
+        submitBtn.className = 'px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition';
+        submitBtn.textContent = 'Ya, Aktifkan';
+    }
+
+    showModal('toggleStatusModal');
+}
+
+function closeToggleStatusModal() {
+    hideModal('toggleStatusModal');
+}
+
+function openDeleteUserModal(user) {
+    document.getElementById('deleteUserForm').action = user.url;
+    document.getElementById('deleteUserName').textContent = user.name;
+    document.getElementById('deleteUserEmail').textContent = user.email;
+    showModal('deleteUserModal');
+}
+
+function closeDeleteUserModal() {
+    hideModal('deleteUserModal');
+}
+
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+
+document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+        closeUserModal();
+        closeToggleStatusModal();
+        closeDeleteUserModal();
+    }
+});
 </script>
 @endpush

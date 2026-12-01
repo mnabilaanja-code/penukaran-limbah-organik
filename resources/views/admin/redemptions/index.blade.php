@@ -214,5 +214,14 @@ function closeRedemptionModal() {
     modal.classList.add('hidden');
     modal.classList.remove('flex');
 }
+
+document.addEventListener('DOMContentLoaded', function () {
+    document.getElementById('redemptionModal').addEventListener('click', function (e) {
+        if (e.target === this) closeRedemptionModal();
+    });
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') closeRedemptionModal();
+    });
+});
 </script>
 @endpush
