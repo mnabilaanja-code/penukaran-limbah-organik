@@ -2,32 +2,31 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\QualityGrade;
 use App\Models\PointRedemption;
-use App\Models\Transaction;
-use App\Models\WasteType;
-use Illuminate\Http\Request;
+use App\Models\WasteSubmission;
+use App\Services\PointCalculatorService;
 
 class HomeController extends Controller
 {
     public function index()
     {
-        $wasteTypes = WasteType::all();
-        $qualityGrades = QualityGrade::orderBy('grade_code')->get();
-        $standardPackages = PointRedemption::standardPackages();
+        $gradePoints = PointCalculatorService::GRADE_POINTS;
+        $gradeLabels = PointCalculatorService::GRADE_LABELS;
 
-        // Statistik agregat publik
-        $totalApprovedTransactions = Transaction::where('status', 'approved')->count();
-        $totalPointsDistributed = (int) Transaction::where('status', 'approved')->sum('earned_points');
-        $totalRupiahDistributed = (float) PointRedemption::where('status', 'completed')->sum('rupiah_amount');
+        $totalApprovedSubmissions = WasteSubmission::where('status', 'approved')->count();
+        $totalPointsDistributed = (int) WasteSubmission::where('status', 'approved')->sum('points_earned');
+        $totalIdrDistributed = (int) PointRedemption::where('status', 'completed')->sum('amount_idr');
+        $totalBotolCollected = (int) WasteSubmission::where('category', 'botol')->where('status', 'approved')->sum('quantity');
+        $totalKalengGramsCollected = (int) WasteSubmission::where('category', 'kaleng')->where('status', 'approved')->sum('weight_grams');
 
         return view('home', compact(
-            'wasteTypes',
-            'qualityGrades',
-            'standardPackages',
-            'totalApprovedTransactions',
+            'gradePoints',
+            'gradeLabels',
+            'totalApprovedSubmissions',
             'totalPointsDistributed',
-            'totalRupiahDistributed'
+            'totalIdrDistributed',
+            'totalBotolCollected',
+            'totalKalengGramsCollected'
         ));
     }
 }

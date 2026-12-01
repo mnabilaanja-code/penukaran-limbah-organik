@@ -11,13 +11,15 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('transactions', function (Blueprint $table) {
+        Schema::create('waste_submissions', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('user_id')->constrained('users')->onDelete('cascade');
-            $table->foreignId('waste_type_id')->constrained('waste_types')->onDelete('restrict');
-            $table->foreignId('quality_grade_id')->constrained('quality_grades')->onDelete('restrict');
-            $table->decimal('quantity', 10, 2);
-            $table->integer('earned_points')->default(0);
+            $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
+            $table->foreignId('verified_by')->nullable()->constrained('users')->nullOnDelete();
+            $table->enum('category', ['botol', 'kaleng']);
+            $table->integer('quantity')->nullable();
+            $table->integer('weight_grams')->nullable();
+            $table->enum('grade', ['A', 'B', 'C', 'D'])->nullable();
+            $table->integer('points_earned')->default(0);
             $table->enum('status', ['pending', 'approved', 'rejected'])->default('pending');
             $table->text('notes')->nullable();
             $table->text('admin_notes')->nullable();
@@ -30,6 +32,6 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::dropIfExists('transactions');
+        Schema::dropIfExists('waste_submissions');
     }
 };

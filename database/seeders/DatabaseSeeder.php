@@ -3,10 +3,9 @@
 namespace Database\Seeders;
 
 use App\Models\PointRedemption;
-use App\Models\QualityGrade;
-use App\Models\Transaction;
 use App\Models\User;
-use App\Models\WasteType;
+use App\Models\WasteSubmission;
+use App\Services\PointCalculatorService;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
 
@@ -17,139 +16,131 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        // 1. Buat User Admin & Peserta
-        $admin = User::firstOrCreate(
+        $calculator = new PointCalculatorService();
+
+        // 1. Akun Admin & Peserta
+        $admin = User::updateOrCreate(
             ['email' => 'admin@limbah.test'],
             [
-                'name' => 'Administrator Limbah',
+                'name' => 'Administrator',
                 'password' => Hash::make('password123'),
                 'role' => 'admin',
+                'phone' => '081111111111',
+                'address' => 'Kantor Bank Sampah Pusat',
+                'total_points' => 0,
+                'is_active' => true,
             ]
         );
 
-        $peserta1 = User::firstOrCreate(
+        $budi = User::updateOrCreate(
             ['email' => 'peserta@limbah.test'],
             [
                 'name' => 'Budi Santoso',
                 'password' => Hash::make('password123'),
                 'role' => 'peserta',
+                'phone' => '081234567890',
+                'address' => 'Jl. Merdeka No. 10',
+                'total_points' => 0,
+                'is_active' => true,
             ]
         );
 
-        $peserta2 = User::firstOrCreate(
+        $siti = User::updateOrCreate(
             ['email' => 'siti@limbah.test'],
             [
                 'name' => 'Siti Nurhaliza',
                 'password' => Hash::make('password123'),
                 'role' => 'peserta',
+                'phone' => '081298765432',
+                'address' => 'Jl. Sudirman No. 25',
+                'total_points' => 0,
+                'is_active' => true,
             ]
         );
 
-        // 2. Buat Master Data Jenis Sampah (Waste Types)
-        $botol = WasteType::firstOrCreate(
-            ['name' => 'Botol Plastik'],
-            [
-                'unit_type' => 'pcs',
-                'base_point_conversion' => 1, // 1 Botol = 1 Point dasar
-                'description' => 'Botol plastik minuman / wadah PET/HDPE bersih tanpa cairan.',
-            ]
-        );
+        // 2. Sample Setoran Limbah (WasteSubmissions)
+        // Budi: 10 Botol Grade B (10 * 4 = 40 poin, approved)
+        $ptsBotolBudi = $calculator->calculateWastePoints('botol', 'B', 10, null);
+        WasteSubmission::create([
+            'user_id' => $budi->id,
+            'verified_by' => $admin->id,
+            'category' => 'botol',
+            'quantity' => 10,
+            'weight_grams' => null,
+            'grade' => 'B',
+            'points_earned' => $ptsBotolBudi,
+            'status' => 'approved',
+            'notes' => '10 botol plastik air mineral bersih.',
+            'admin_notes' => 'Kondisi botol baik, masuk Grade B.',
+        ]);
 
-        $kaleng = WasteType::firstOrCreate(
-            ['name' => 'Kaleng Aluminium'],
-            [
-                'unit_type' => 'gram',
-                'base_point_conversion' => 100, // 100 gram = 1 Point dasar
-                'description' => 'Kaleng minuman atau makanan aluminium bersih kering.',
-            ]
-        );
+        // Budi: 1000g Kaleng Grade A ((1000 / 500) * 5 = 10 poin, approved)
+        $ptsKalengBudi = $calculator->calculateWastePoints('kaleng', 'A', null, 1000);
+        WasteSubmission::create([
+            'user_id' => $budi->id,
+            'verified_by' => $admin->id,
+            'category' => 'kaleng',
+            'quantity' => null,
+            'weight_grams' => 1000,
+            'grade' => 'A',
+            'points_earned' => $ptsKalengBudi,
+            'status' => 'approved',
+            'notes' => 'Kaleng minuman aluminium kering.',
+            'admin_notes' => 'Timbangan 1.000 gram, kualitas sangat bagus (Grade A).',
+        ]);
 
-        // 3. Buat Master Data Kualitas (Quality Grades)
-        $gradeA = QualityGrade::firstOrCreate(
-            ['grade_code' => 'A'],
-            [
-                'grade_name' => 'Sangat Bagus',
-                'point_multiplier' => 4,
-                'description' => 'Kondisi fisik sangat prima, bersih, kering, dan label telah dilepas.',
-            ]
-        );
+        // Siti: 15 Botol (pending)
+        WasteSubmission::create([
+            'user_id' => $siti->id,
+            'verified_by' => null,
+            'category' => 'botol',
+            'quantity' => 15,
+            'weight_grams' => null,
+            'grade' => null,
+            'points_earned' => 0,
+            'status' => 'pending',
+            'notes' => '15 botol ukuran sedang.',
+        ]);
 
-        $gradeB = QualityGrade::firstOrCreate(
-            ['grade_code' => 'B'],
-            [
-                'grade_name' => 'Bagus',
-                'point_multiplier' => 3,
-                'description' => 'Kondisi fisik utuh, relatif bersih dengan sedikit sisa label.',
-            ]
-        );
+        // Siti: 1500g Kaleng (pending)
+        WasteSubmission::create([
+            'user_id' => $siti->id,
+            'verified_by' => null,
+            'category' => 'kaleng',
+            'quantity' => null,
+            'weight_grams' => 1500,
+            'grade' => null,
+            'points_earned' => 0,
+            'status' => 'pending',
+            'notes' => 'Kaleng susu & minuman 1.5 kg.',
+        ]);
 
-        $gradeC = QualityGrade::firstOrCreate(
-            ['grade_code' => 'C'],
-            [
-                'grade_name' => 'Cukup',
-                'point_multiplier' => 2,
-                'description' => 'Kondisi fisik agak berdebu atau kotor ringan, layak didaur ulang.',
-            ]
-        );
+        // 3. Sample Penukaran Poin (PointRedemptions)
+        // Budi menukar 20 poin -> Rp 2.000 (completed)
+        PointRedemption::create([
+            'user_id' => $budi->id,
+            'processed_by' => $admin->id,
+            'points_used' => 20,
+            'amount_idr' => $calculator->convertPointsToIdr(20),
+            'payment_method' => 'DANA',
+            'account_info' => '081234567890 (Budi Santoso)',
+            'status' => 'completed',
+            'notes' => 'Saldo DANA telah ditransfer.',
+        ]);
 
-        $gradeD = QualityGrade::firstOrCreate(
-            ['grade_code' => 'D'],
-            [
-                'grade_name' => 'Kurang Layak',
-                'point_multiplier' => 1,
-                'description' => 'Kondisi penyok, kotor berat, atau memerlukan perlakuan pembersihan khusus.',
-            ]
-        );
+        // Budi menukar 10 poin -> Rp 1.000 (pending)
+        PointRedemption::create([
+            'user_id' => $budi->id,
+            'processed_by' => null,
+            'points_used' => 10,
+            'amount_idr' => $calculator->convertPointsToIdr(10),
+            'payment_method' => 'Tunai',
+            'account_info' => 'Pengambilan Tunai di Lokasi',
+            'status' => 'pending',
+            'notes' => null,
+        ]);
 
-        // 4. Sample Transaksi Penukaran Limbah
-        // Transaksi 1: Budi setor 15 Botol Grade A -> (15 / 1) * 4 = 60 point (approved)
-        Transaction::firstOrCreate(
-            ['user_id' => $peserta1->id, 'quantity' => 15, 'waste_type_id' => $botol->id],
-            [
-                'quality_grade_id' => $gradeA->id,
-                'earned_points' => Transaction::calculateEarnedPoints($botol, $gradeA, 15),
-                'status' => 'approved',
-                'notes' => '15 Botol mineral 600ml sudah dicuci bersih.',
-                'admin_notes' => 'Barang diterima dalam kondisi sangat prima.',
-            ]
-        );
-
-        // Transaksi 2: Budi setor 500 gram Kaleng Grade B -> (500 / 100) * 3 = 15 point (approved)
-        Transaction::firstOrCreate(
-            ['user_id' => $peserta1->id, 'quantity' => 500, 'waste_type_id' => $kaleng->id],
-            [
-                'quality_grade_id' => $gradeB->id,
-                'earned_points' => Transaction::calculateEarnedPoints($kaleng, $gradeB, 500),
-                'status' => 'approved',
-                'notes' => 'Kaleng minuman soda 500 gram.',
-                'admin_notes' => 'Timbangan akurat, disetujui.',
-            ]
-        );
-
-        // Transaksi 3: Siti setor 20 Botol Grade C -> (20 / 1) * 2 = 40 point (pending)
-        Transaction::firstOrCreate(
-            ['user_id' => $peserta2->id, 'quantity' => 20, 'waste_type_id' => $botol->id],
-            [
-                'quality_grade_id' => $gradeC->id,
-                'earned_points' => Transaction::calculateEarnedPoints($botol, $gradeC, 20),
-                'status' => 'pending',
-                'notes' => 'Botol kecap dan saus plastik.',
-                'admin_notes' => null,
-            ]
-        );
-
-        // 5. Sample Penukaran Point ke Rupiah
-        // Budi menukar 20 point -> Rp 1.000 (completed)
-        PointRedemption::firstOrCreate(
-            ['user_id' => $peserta1->id, 'points_spent' => 20],
-            [
-                'rupiah_amount' => PointRedemption::calculateRupiah(20),
-                'status' => 'completed',
-                'payment_method' => 'GoPay',
-                'account_details' => '081234567890 (Budi Santoso)',
-                'notes' => 'Tarik point ke GoPay',
-                'admin_notes' => 'Saldo telah ditransfer ke GoPay penerima.',
-            ]
-        );
+        // Sinkronkan saldo total_points Budi: 40 + 10 - 20 - 10 = 20 poin
+        $budi->update(['total_points' => ($ptsBotolBudi + $ptsKalengBudi) - 20 - 10]);
     }
 }

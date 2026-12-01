@@ -23,6 +23,10 @@ class User extends Authenticatable
         'email',
         'password',
         'role',
+        'phone',
+        'address',
+        'total_points',
+        'is_active',
     ];
 
     /**
@@ -45,6 +49,8 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'total_points' => 'integer',
+            'is_active' => 'boolean',
         ];
     }
 
@@ -58,46 +64,23 @@ class User extends Authenticatable
         return $this->role === 'peserta';
     }
 
-    public function transactions(): HasMany
+    public function wasteSubmissions(): HasMany
     {
-        return $this->hasMany(Transaction::class);
+        return $this->hasMany(WasteSubmission::class, 'user_id');
+    }
+
+    public function verifiedSubmissions(): HasMany
+    {
+        return $this->hasMany(WasteSubmission::class, 'verified_by');
     }
 
     public function pointRedemptions(): HasMany
     {
-        return $this->hasMany(PointRedemption::class);
+        return $this->hasMany(PointRedemption::class, 'user_id');
     }
 
-    /**
-     * Total point yang telah disetujui (approved) dari limbah
-     */
-    public function totalApprovedPoints(): int
+    public function processedRedemptions(): HasMany
     {
-        return (int) $this->transactions()->where('status', 'approved')->sum('earned_points');
-    }
-
-    /**
-     * Total point yang sedang diproses atau sudah sukses ditukar
-     */
-    public function totalSpentPoints(): int
-    {
-        return (int) $this->pointRedemptions()->whereIn('status', ['processing', 'completed'])->sum('points_spent');
-    }
-
-    /**
-     * Saldo point aktif saat ini
-     */
-    public function availablePoints(): int
-    {
-        $avail = $this->totalApprovedPoints() - $this->totalSpentPoints();
-        return max(0, $avail);
-    }
-
-    /**
-     * Total rupiah yang sudah berhasil dicairkan (completed)
-     */
-    public function totalRupiahWithdrawn(): float
-    {
-        return (float) $this->pointRedemptions()->where('status', 'completed')->sum('rupiah_amount');
+        return $this->hasMany(PointRedemption::class, 'processed_by');
     }
 }

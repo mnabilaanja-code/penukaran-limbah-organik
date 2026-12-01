@@ -2,31 +2,44 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\Peserta\StoreRedemptionRequest;
+use App\Http\Requests\Peserta\StoreSubmissionRequest;
 use App\Models\PointRedemption;
-use App\Models\QualityGrade;
-use App\Models\Transaction;
-use App\Models\WasteType;
+use App\Models\User;
+use App\Models\WasteSubmission;
+use App\Services\PointCalculatorService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class PesertaController extends Controller
 {
+    public function __construct(protected PointCalculatorService $pointCalculator) {}
+
     public function dashboard()
     {
-        /** @var \App\Models\User $user */
+        /** @var User $user */
         $user = Auth::user();
 
-        $availablePoints = $user->availablePoints();
-        $totalApprovedPoints = $user->totalApprovedPoints();
-        $totalRupiahWithdrawn = $user->totalRupiahWithdrawn();
-        $pendingTransactionsCount = $user->transactions()->where('status', 'pending')->count();
-        $processingRedemptionsCount = $user->pointRedemptions()->where('status', 'processing')->count();
+        $totalPoints = (int) $user->total_points;
+        $estimatedIdr = $this->pointCalculator->convertPointsToIdr($totalPoints);
 
-        // Estimasi nilai rupiah dari point yang masih aktif
-        $estimatedActiveRupiah = PointRedemption::calculateRupiah($availablePoints);
+        $totalBotolApproved = (int) $user->wasteSubmissions()
+            ->where('category', 'botol')
+            ->where('status', 'approved')
+            ->sum('quantity');
 
-        $recentTransactions = $user->transactions()
-            ->with(['wasteType', 'qualityGrade'])
+        $totalKalengApproved = (int) $user->wasteSubmissions()
+            ->where('category', 'kaleng')
+            ->where('status', 'approved')
+            ->sum('weight_grams');
+
+        $pendingSubmissionsCount = $user->wasteSubmissions()->where('status', 'pending')->count();
+        $pendingRedemptionsCount = $user->pointRedemptions()->where('status', 'pending')->count();
+        $totalIdrCompleted = (int) $user->pointRedemptions()->where('status', 'completed')->sum('amount_idr');
+
+        $recentSubmissions = $user->wasteSubmissions()
             ->latest()
             ->take(5)
             ->get();
@@ -36,150 +49,121 @@ class PesertaController extends Controller
             ->take(5)
             ->get();
 
-        $wasteTypes = WasteType::all();
-        $qualityGrades = QualityGrade::orderBy('grade_code')->get();
-
         return view('peserta.dashboard', compact(
             'user',
-            'availablePoints',
-            'totalApprovedPoints',
-            'totalRupiahWithdrawn',
-            'pendingTransactionsCount',
-            'processingRedemptionsCount',
-            'estimatedActiveRupiah',
-            'recentTransactions',
-            'recentRedemptions',
-            'wasteTypes',
-            'qualityGrades'
+            'totalPoints',
+            'estimatedIdr',
+            'totalBotolApproved',
+            'totalKalengApproved',
+            'pendingSubmissionsCount',
+            'pendingRedemptionsCount',
+            'totalIdrCompleted',
+            'recentSubmissions',
+            'recentRedemptions'
         ));
     }
 
-    public function createTransaction()
+    public function createSubmission()
     {
-        $wasteTypes = WasteType::all();
-        $qualityGrades = QualityGrade::orderBy('grade_code')->get();
+        $gradePoints = PointCalculatorService::GRADE_POINTS;
+        $gradeLabels = PointCalculatorService::GRADE_LABELS;
 
-        return view('peserta.transaction-create', compact('wasteTypes', 'qualityGrades'));
+        return view('peserta.submissions.create', compact('gradePoints', 'gradeLabels'));
     }
 
-    public function storeTransaction(Request $request)
+    public function storeSubmission(StoreSubmissionRequest $request)
     {
-        $validated = $request->validate([
-            'waste_type_id' => ['required', 'exists:waste_types,id'],
-            'quality_grade_id' => ['required', 'exists:quality_grades,id'],
-            'quantity' => ['required', 'numeric', 'min:0.1'],
-            'notes' => ['nullable', 'string', 'max:500'],
-        ], [
-            'waste_type_id.required' => 'Pilih jenis limbah terlebih dahulu.',
-            'waste_type_id.exists' => 'Jenis limbah tidak valid.',
-            'quality_grade_id.required' => 'Pilih grade kualitas limbah.',
-            'quality_grade_id.exists' => 'Grade kualitas tidak valid.',
-            'quantity.required' => 'Kuantitas/jumlah limbah wajib diisi.',
-            'quantity.min' => 'Jumlah limbah minimal 0.1.',
-        ]);
+        $validated = $request->validated();
+        $category = $validated['category'];
 
-        $wasteType = WasteType::findOrFail($validated['waste_type_id']);
-        $qualityGrade = QualityGrade::findOrFail($validated['quality_grade_id']);
-
-        $earnedPoints = Transaction::calculateEarnedPoints(
-            $wasteType,
-            $qualityGrade,
-            (float) $validated['quantity']
-        );
-
-        Transaction::create([
+        WasteSubmission::create([
             'user_id' => Auth::id(),
-            'waste_type_id' => $wasteType->id,
-            'quality_grade_id' => $qualityGrade->id,
-            'quantity' => $validated['quantity'],
-            'earned_points' => $earnedPoints,
+            'category' => $category,
+            'quantity' => $category === 'botol' ? (int) $validated['quantity'] : null,
+            'weight_grams' => $category === 'kaleng' ? (int) $validated['weight_grams'] : null,
+            'grade' => null,
+            'points_earned' => 0,
             'status' => 'pending',
             'notes' => $validated['notes'] ?? null,
         ]);
 
-        return redirect()->route('peserta.transactions')
-            ->with('success', 'Pengajuan penukaran limbah berhasil dikirim! Menunggu verifikasi tim admin.');
+        return redirect()->route('peserta.submissions')
+            ->with('success', 'Pengajuan setoran limbah berhasil dikirim! Menunggu verifikasi dan penilaian grade oleh Admin.');
     }
 
-    public function transactions(Request $request)
+    public function submissions(Request $request)
     {
         $status = $request->query('status');
+        $query = Auth::user()->wasteSubmissions()->with('verifier')->latest();
 
-        $query = Auth::user()->transactions()->with(['wasteType', 'qualityGrade'])->latest();
-
-        if ($status && in_array($status, ['pending', 'approved', 'rejected'])) {
+        if ($status && in_array($status, ['pending', 'approved', 'rejected'], true)) {
             $query->where('status', $status);
         }
 
-        $transactions = $query->paginate(10)->withQueryString();
+        $submissions = $query->paginate(10)->withQueryString();
 
-        return view('peserta.transactions', compact('transactions', 'status'));
-    }
-
-    public function createRedemption()
-    {
-        /** @var \App\Models\User $user */
-        $user = Auth::user();
-        $availablePoints = $user->availablePoints();
-        $standardPackages = PointRedemption::standardPackages();
-
-        return view('peserta.redemption-create', compact('availablePoints', 'standardPackages'));
-    }
-
-    public function storeRedemption(Request $request)
-    {
-        /** @var \App\Models\User $user */
-        $user = Auth::user();
-        $availablePoints = $user->availablePoints();
-
-        $validated = $request->validate([
-            'points_spent' => ['required', 'integer', 'min:1'],
-            'payment_method' => ['required', 'string', 'max:100'],
-            'account_details' => ['required', 'string', 'max:255'],
-            'notes' => ['nullable', 'string', 'max:500'],
-        ], [
-            'points_spent.required' => 'Tentukan jumlah point yang ingin ditukar.',
-            'points_spent.min' => 'Penukaran point minimal 1 point.',
-            'payment_method.required' => 'Metode pencairan (Bank/E-Wallet/Cash) wajib dipilih.',
-            'account_details.required' => 'Nomor rekening atau nomor e-wallet dan atas nama wajib diisi.',
-        ]);
-
-        $pointsSpent = (int) $validated['points_spent'];
-
-        if ($pointsSpent > $availablePoints) {
-            return back()->withInput()->withErrors([
-                'points_spent' => "Poin aktif Anda tidak mencukupi (Tersedia: {$availablePoints} Poin, Diminta: {$pointsSpent} Poin).",
-            ]);
-        }
-
-        $rupiahAmount = PointRedemption::calculateRupiah($pointsSpent);
-
-        PointRedemption::create([
-            'user_id' => $user->id,
-            'points_spent' => $pointsSpent,
-            'rupiah_amount' => $rupiahAmount,
-            'status' => 'processing',
-            'payment_method' => $validated['payment_method'],
-            'account_details' => $validated['account_details'],
-            'notes' => $validated['notes'] ?? null,
-        ]);
-
-        return redirect()->route('peserta.redemptions')
-            ->with('success', 'Pengajuan penarikan point ke Rupiah berhasil dibuat! Admin akan memproses transfer saldo Anda.');
+        return view('peserta.submissions.index', compact('submissions', 'status'));
     }
 
     public function redemptions(Request $request)
     {
+        /** @var User $user */
+        $user = Auth::user();
         $status = $request->query('status');
 
-        $query = Auth::user()->pointRedemptions()->latest();
+        $totalPoints = (int) $user->total_points;
+        $estimatedIdr = $this->pointCalculator->convertPointsToIdr($totalPoints);
 
-        if ($status && in_array($status, ['processing', 'completed', 'cancelled'])) {
+        $query = $user->pointRedemptions()->with('processor')->latest();
+
+        if ($status && in_array($status, ['pending', 'completed', 'rejected'], true)) {
             $query->where('status', $status);
         }
 
         $redemptions = $query->paginate(10)->withQueryString();
 
-        return view('peserta.redemptions', compact('redemptions', 'status'));
+        return view('peserta.redemptions.index', compact(
+            'totalPoints',
+            'estimatedIdr',
+            'redemptions',
+            'status'
+        ));
+    }
+
+    public function storeRedemption(StoreRedemptionRequest $request)
+    {
+        $validated = $request->validated();
+        $pointsUsed = (int) $validated['points_used'];
+
+        DB::transaction(function () use ($validated, $pointsUsed) {
+            /** @var User $user */
+            $user = User::whereKey(Auth::id())->lockForUpdate()->firstOrFail();
+
+            if ($pointsUsed > $user->total_points) {
+                throw ValidationException::withMessages([
+                    'points_used' => "Saldo poin Anda tidak mencukupi (Tersedia: {$user->total_points} poin, Diminta: {$pointsUsed} poin).",
+                ]);
+            }
+
+            $amountIdr = $this->pointCalculator->convertPointsToIdr($pointsUsed);
+
+            $user->decrement('total_points', $pointsUsed);
+
+            $accountInfo = $validated['account_info'] ?? null;
+
+            PointRedemption::create([
+                'user_id' => $user->id,
+                'points_used' => $pointsUsed,
+                'amount_idr' => $amountIdr,
+                'payment_method' => $validated['payment_method'],
+                'account_info' => $validated['payment_method'] === 'Tunai'
+                    ? ($accountInfo ?: 'Pengambilan Tunai di Lokasi')
+                    : $accountInfo,
+                'status' => 'pending',
+            ]);
+        });
+
+        return redirect()->route('peserta.redemptions')
+            ->with('success', 'Pengajuan penukaran poin berhasil dibuat! Saldo poin Anda telah dipotong dan menunggu proses Admin.');
     }
 }

@@ -2,103 +2,181 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\Admin\ApproveSubmissionRequest;
+use App\Http\Requests\Admin\ProcessRedemptionRequest;
+use App\Http\Requests\Admin\RejectSubmissionRequest;
+use App\Http\Requests\Admin\StoreUserRequest;
+use App\Http\Requests\Admin\UpdateUserRequest;
 use App\Models\PointRedemption;
-use App\Models\QualityGrade;
-use App\Models\Transaction;
 use App\Models\User;
-use App\Models\WasteType;
+use App\Models\WasteSubmission;
+use App\Services\PointCalculatorService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 
 class AdminController extends Controller
 {
+    public function __construct(protected PointCalculatorService $pointCalculator) {}
+
     public function dashboard()
     {
         $totalPeserta = User::where('role', 'peserta')->count();
-        $pendingTransactionsCount = Transaction::where('status', 'pending')->count();
-        $processingRedemptionsCount = PointRedemption::where('status', 'processing')->count();
-        $totalApprovedPoints = (int) Transaction::where('status', 'approved')->sum('earned_points');
-        $totalDisbursedRupiah = (float) PointRedemption::where('status', 'completed')->sum('rupiah_amount');
+        $pendingSubmissionsCount = WasteSubmission::where('status', 'pending')->count();
+        $pendingRedemptionsCount = PointRedemption::where('status', 'pending')->count();
 
-        // Ringkasan limbah yang disetujui berdasarkan jenis limbah
-        $wasteSummaries = WasteType::withCount(['transactions as total_approved_qty' => function ($query) {
-            $query->where('status', 'approved')->select(\DB::raw('COALESCE(SUM(quantity), 0)'));
-        }])->get();
+        $totalBotolCollected = (int) WasteSubmission::where('category', 'botol')
+            ->where('status', 'approved')
+            ->sum('quantity');
 
-        $pendingTransactions = Transaction::with(['user', 'wasteType', 'qualityGrade'])
+        $totalKalengGramsCollected = (int) WasteSubmission::where('category', 'kaleng')
+            ->where('status', 'approved')
+            ->sum('weight_grams');
+
+        $totalCirculatingPoints = (int) User::where('role', 'peserta')->sum('total_points');
+
+        $pendingSubmissions = WasteSubmission::with('user')
             ->where('status', 'pending')
             ->latest()
-            ->take(6)
+            ->take(5)
             ->get();
 
-        $processingRedemptions = PointRedemption::with('user')
-            ->where('status', 'processing')
+        $pendingRedemptions = PointRedemption::with('user')
+            ->where('status', 'pending')
             ->latest()
-            ->take(6)
+            ->take(5)
             ->get();
 
         return view('admin.dashboard', compact(
             'totalPeserta',
-            'pendingTransactionsCount',
-            'processingRedemptionsCount',
-            'totalApprovedPoints',
-            'totalDisbursedRupiah',
-            'wasteSummaries',
-            'pendingTransactions',
-            'processingRedemptions'
+            'pendingSubmissionsCount',
+            'pendingRedemptionsCount',
+            'totalBotolCollected',
+            'totalKalengGramsCollected',
+            'totalCirculatingPoints',
+            'pendingSubmissions',
+            'pendingRedemptions'
         ));
     }
 
-    public function transactions(Request $request)
+    public function submissions(Request $request)
     {
         $status = $request->query('status');
         $search = $request->query('search');
 
-        $query = Transaction::with(['user', 'wasteType', 'qualityGrade'])->latest();
+        $query = WasteSubmission::with(['user', 'verifier'])->latest();
 
-        if ($status && in_array($status, ['pending', 'approved', 'rejected'])) {
+        if ($status && in_array($status, ['pending', 'approved', 'rejected'], true)) {
             $query->where('status', $status);
         }
 
         if ($search) {
             $query->whereHas('user', function ($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%")
-                  ->orWhere('email', 'like', "%{$search}%");
+                    ->orWhere('email', 'like', "%{$search}%");
             });
         }
 
-        $transactions = $query->paginate(12)->withQueryString();
+        $submissions = $query->paginate(12)->withQueryString();
 
-        return view('admin.transactions', compact('transactions', 'status', 'search'));
+        $statusCounts = [
+            'all' => WasteSubmission::count(),
+            'pending' => WasteSubmission::where('status', 'pending')->count(),
+            'approved' => WasteSubmission::where('status', 'approved')->count(),
+            'rejected' => WasteSubmission::where('status', 'rejected')->count(),
+        ];
+
+        $gradePoints = PointCalculatorService::GRADE_POINTS;
+        $gradeLabels = PointCalculatorService::GRADE_LABELS;
+
+        return view('admin.submissions.index', compact(
+            'submissions',
+            'status',
+            'search',
+            'statusCounts',
+            'gradePoints',
+            'gradeLabels'
+        ));
     }
 
-    public function approveTransaction(Request $request, Transaction $transaction)
+    public function approveSubmission(ApproveSubmissionRequest $request, WasteSubmission $submission)
     {
-        $request->validate([
-            'admin_notes' => ['nullable', 'string', 'max:500'],
-        ]);
+        $validated = $request->validated();
 
-        $transaction->update([
-            'status' => 'approved',
-            'admin_notes' => $request->input('admin_notes', 'Telah divalidasi dan disetujui.'),
-        ]);
+        $result = DB::transaction(function () use ($submission, $validated) {
+            $lockedSubmission = WasteSubmission::whereKey($submission->id)->lockForUpdate()->firstOrFail();
 
-        return back()->with('success', "Transaksi #{$transaction->id} berhasil DISETUJUI. {$transaction->earned_points} point telah ditambahkan ke saldo peserta.");
+            if ($lockedSubmission->status !== 'pending') {
+                return ['ok' => false, 'points' => 0];
+            }
+
+            $owner = User::whereKey($lockedSubmission->user_id)->lockForUpdate()->firstOrFail();
+
+            $quantity = $lockedSubmission->category === 'botol'
+                ? (int) $validated['quantity']
+                : null;
+            $weightGrams = $lockedSubmission->category === 'kaleng'
+                ? (int) $validated['weight_grams']
+                : null;
+
+            $pointsEarned = $this->pointCalculator->calculateWastePoints(
+                $lockedSubmission->category,
+                $validated['grade'],
+                $quantity,
+                $weightGrams
+            );
+
+            $lockedSubmission->update([
+                'verified_by' => Auth::id(),
+                'grade' => $validated['grade'],
+                'quantity' => $quantity,
+                'weight_grams' => $weightGrams,
+                'points_earned' => $pointsEarned,
+                'status' => 'approved',
+                'admin_notes' => $validated['admin_notes'] ?? null,
+            ]);
+
+            if ($pointsEarned > 0) {
+                $owner->increment('total_points', $pointsEarned);
+            }
+
+            return ['ok' => true, 'points' => $pointsEarned];
+        });
+
+        if (! $result['ok']) {
+            return back()->with('error', "Setoran #{$submission->id} sudah diproses sebelumnya.");
+        }
+
+        return back()->with('success', "Setoran #{$submission->id} disetujui (Grade {$validated['grade']}). {$result['points']} poin ditambahkan ke saldo peserta.");
     }
 
-    public function rejectTransaction(Request $request, Transaction $transaction)
+    public function rejectSubmission(RejectSubmissionRequest $request, WasteSubmission $submission)
     {
-        $request->validate([
-            'admin_notes' => ['required', 'string', 'max:500'],
-        ], [
-            'admin_notes.required' => 'Wajib memberikan catatan / alasan penolakan limbah.',
-        ]);
+        $validated = $request->validated();
 
-        $transaction->update([
-            'status' => 'rejected',
-            'admin_notes' => $request->input('admin_notes'),
-        ]);
+        $updated = DB::transaction(function () use ($submission, $validated) {
+            $lockedSubmission = WasteSubmission::whereKey($submission->id)->lockForUpdate()->firstOrFail();
 
-        return back()->with('success', "Transaksi #{$transaction->id} telah DITOLAK dengan alasan tercatat.");
+            if ($lockedSubmission->status !== 'pending') {
+                return false;
+            }
+
+            $lockedSubmission->update([
+                'verified_by' => Auth::id(),
+                'points_earned' => 0,
+                'status' => 'rejected',
+                'admin_notes' => $validated['admin_notes'],
+            ]);
+
+            return true;
+        });
+
+        if (! $updated) {
+            return back()->with('error', "Setoran #{$submission->id} sudah diproses sebelumnya.");
+        }
+
+        return back()->with('success', "Setoran #{$submission->id} berhasil ditolak.");
     }
 
     public function redemptions(Request $request)
@@ -106,69 +184,179 @@ class AdminController extends Controller
         $status = $request->query('status');
         $search = $request->query('search');
 
-        $query = PointRedemption::with('user')->latest();
+        $query = PointRedemption::with(['user', 'processor'])->latest();
 
-        if ($status && in_array($status, ['processing', 'completed', 'cancelled'])) {
+        if ($status && in_array($status, ['pending', 'completed', 'rejected'], true)) {
             $query->where('status', $status);
         }
 
         if ($search) {
             $query->whereHas('user', function ($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%")
-                  ->orWhere('email', 'like', "%{$search}%");
+                    ->orWhere('email', 'like', "%{$search}%");
             });
         }
 
         $redemptions = $query->paginate(12)->withQueryString();
 
-        return view('admin.redemptions', compact('redemptions', 'status', 'search'));
+        $statusCounts = [
+            'all' => PointRedemption::count(),
+            'pending' => PointRedemption::where('status', 'pending')->count(),
+            'completed' => PointRedemption::where('status', 'completed')->count(),
+            'rejected' => PointRedemption::where('status', 'rejected')->count(),
+        ];
+
+        return view('admin.redemptions.index', compact(
+            'redemptions',
+            'status',
+            'search',
+            'statusCounts'
+        ));
     }
 
-    public function completeRedemption(Request $request, PointRedemption $redemption)
+    public function completeRedemption(ProcessRedemptionRequest $request, PointRedemption $redemption)
     {
-        $request->validate([
-            'admin_notes' => ['nullable', 'string', 'max:500'],
-        ]);
+        $validated = $request->validated();
 
-        $redemption->update([
-            'status' => 'completed',
-            'admin_notes' => $request->input('admin_notes', 'Pembayaran telah ditransfer dan selesai.'),
-        ]);
+        $updated = DB::transaction(function () use ($redemption, $validated) {
+            $lockedRedemption = PointRedemption::whereKey($redemption->id)->lockForUpdate()->firstOrFail();
 
-        return back()->with('success', "Pencairan Saldo #{$redemption->id} sebesar Rp " . number_format($redemption->rupiah_amount, 0, ',', '.') . " berhasil diselesaikan.");
+            if ($lockedRedemption->status !== 'pending') {
+                return false;
+            }
+
+            $lockedRedemption->update([
+                'status' => 'completed',
+                'processed_by' => Auth::id(),
+                'notes' => $validated['notes'] ?? 'Pencairan dana telah diselesaikan oleh Admin.',
+            ]);
+
+            return true;
+        });
+
+        if (! $updated) {
+            return back()->with('error', "Pengajuan penukaran #{$redemption->id} sudah diproses sebelumnya.");
+        }
+
+        return back()->with('success', "Penukaran #{$redemption->id} sebesar Rp ".number_format($redemption->amount_idr, 0, ',', '.').' berhasil diselesaikan.');
     }
 
-    public function cancelRedemption(Request $request, PointRedemption $redemption)
+    public function rejectRedemption(ProcessRedemptionRequest $request, PointRedemption $redemption)
     {
-        $request->validate([
-            'admin_notes' => ['required', 'string', 'max:500'],
-        ], [
-            'admin_notes.required' => 'Wajib mengisi alasan pembatalan pencairan point.',
-        ]);
+        $validated = $request->validated();
 
-        $redemption->update([
-            'status' => 'cancelled',
-            'admin_notes' => $request->input('admin_notes'),
-        ]);
+        $updated = DB::transaction(function () use ($redemption, $validated) {
+            $lockedRedemption = PointRedemption::whereKey($redemption->id)->lockForUpdate()->firstOrFail();
 
-        return back()->with('success', "Pencairan #{$redemption->id} DIBATALKAN. Sebanyak {$redemption->points_spent} point dikembalikan ke saldo peserta.");
+            if ($lockedRedemption->status !== 'pending') {
+                return false;
+            }
+
+            $owner = User::whereKey($lockedRedemption->user_id)->lockForUpdate()->firstOrFail();
+
+            $lockedRedemption->update([
+                'status' => 'rejected',
+                'processed_by' => Auth::id(),
+                'notes' => $validated['notes'],
+            ]);
+
+            $owner->increment('total_points', $lockedRedemption->points_used);
+
+            return true;
+        });
+
+        if (! $updated) {
+            return back()->with('error', "Pengajuan penukaran #{$redemption->id} sudah diproses sebelumnya.");
+        }
+
+        return back()->with('success', "Penukaran #{$redemption->id} ditolak. {$redemption->points_used} poin telah dikembalikan ke saldo peserta.");
     }
 
     public function users(Request $request)
     {
         $search = $request->query('search');
 
-        $query = User::where('role', 'peserta')->latest();
+        $query = User::where('role', 'peserta')
+            ->withCount(['wasteSubmissions', 'pointRedemptions'])
+            ->latest();
 
         if ($search) {
             $query->where(function ($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%")
-                  ->orWhere('email', 'like', "%{$search}%");
+                    ->orWhere('email', 'like', "%{$search}%")
+                    ->orWhere('phone', 'like', "%{$search}%");
             });
         }
 
-        $users = $query->paginate(10)->withQueryString();
+        $users = $query->paginate(12)->withQueryString();
 
-        return view('admin.users', compact('users', 'search'));
+        return view('admin.users.index', compact('users', 'search'));
+    }
+
+    public function storeUser(StoreUserRequest $request)
+    {
+        $validated = $request->validated();
+
+        User::create([
+            'name' => $validated['name'],
+            'email' => $validated['email'],
+            'phone' => $validated['phone'] ?? null,
+            'address' => $validated['address'] ?? null,
+            'password' => Hash::make($validated['password']),
+            'role' => 'peserta',
+            'total_points' => 0,
+            'is_active' => $request->boolean('is_active', true),
+        ]);
+
+        return back()->with('success', "Peserta {$validated['name']} berhasil ditambahkan.");
+    }
+
+    public function updateUser(UpdateUserRequest $request, User $user)
+    {
+        if (! $user->isPeserta()) {
+            return back()->with('error', 'Hanya data akun peserta yang dapat diubah melalui menu ini.');
+        }
+
+        $validated = $request->validated();
+
+        $data = [
+            'name' => $validated['name'],
+            'email' => $validated['email'],
+            'phone' => $validated['phone'] ?? null,
+            'address' => $validated['address'] ?? null,
+            'is_active' => $request->boolean('is_active', $user->is_active),
+        ];
+
+        if (! empty($validated['password'])) {
+            $data['password'] = Hash::make($validated['password']);
+        }
+
+        $user->update($data);
+
+        return back()->with('success', "Data peserta {$user->name} berhasil diperbarui.");
+    }
+
+    public function toggleUserStatus(User $user)
+    {
+        if (! $user->isPeserta()) {
+            return back()->with('error', 'Status administrator tidak dapat diubah di menu ini.');
+        }
+
+        $user->update(['is_active' => ! $user->is_active]);
+        $label = $user->is_active ? 'diaktifkan' : 'dinonaktifkan';
+
+        return back()->with('success', "Akun peserta {$user->name} berhasil {$label}.");
+    }
+
+    public function destroyUser(User $user)
+    {
+        if (! $user->isPeserta()) {
+            return back()->with('error', 'Akun administrator tidak dapat dihapus.');
+        }
+
+        $name = $user->name;
+        $user->delete();
+
+        return back()->with('success', "Akun peserta {$name} beserta riwayatnya berhasil dihapus.");
     }
 }
