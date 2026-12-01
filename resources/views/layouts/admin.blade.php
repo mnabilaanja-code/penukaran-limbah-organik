@@ -10,7 +10,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
-<body class="bg-slate-50 text-slate-800 min-h-screen flex">
+<body class="bg-pink-100 text-slate-800 min-h-screen flex">
 
     @php
         $pendingSubmissionsBadge = \App\Models\WasteSubmission::where('status', 'pending')->count();
@@ -18,8 +18,8 @@
     @endphp
 
     <!-- Sidebar Kiri (Desktop) -->
-    <aside class="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
-        <div class="flex items-center space-x-2.5 h-16 px-6 border-b border-slate-200">
+    <aside class="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-pink-50 border-r border-pink-200 z-30">
+        <div class="flex items-center space-x-2.5 h-16 px-6 border-b border-pink-200">
             <div class="w-9 h-9 rounded-xl bg-emerald-600 flex items-center justify-center text-white shadow-xs">
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
@@ -79,7 +79,7 @@
             </a>
         </nav>
 
-        <div class="p-4 border-t border-slate-200 bg-slate-50/70">
+        <div class="p-4 border-t border-pink-200 bg-pink-100/70">
             <div class="flex items-center justify-between">
                 <div class="min-w-0">
                     <p class="text-sm font-semibold text-slate-800 truncate">{{ Auth::user()->name }}</p>
@@ -87,7 +87,7 @@
                 </div>
                 <form action="{{ route('logout') }}" method="POST">
                     @csrf
-                    <button type="submit" class="px-3 py-1.5 border border-slate-200 bg-white text-xs font-medium rounded-lg text-slate-700 hover:bg-red-50 hover:text-red-600 hover:border-red-200 transition">
+                    <button type="submit" class="px-3 py-1.5 border border-pink-200 bg-white text-xs font-medium rounded-lg text-slate-700 hover:bg-red-50 hover:text-red-600 hover:border-red-200 transition">
                         Keluar
                     </button>
                 </form>
@@ -98,7 +98,7 @@
     <!-- Main Wrapper -->
     <div class="flex-1 lg:pl-64 flex flex-col min-h-screen">
         <!-- Mobile Top Bar -->
-        <header class="lg:hidden bg-white border-b border-slate-200 sticky top-0 z-30">
+        <header class="lg:hidden bg-pink-50 border-b border-pink-200 sticky top-0 z-30">
             <div class="px-4 h-14 flex items-center justify-between">
                 <a href="{{ route('admin.dashboard') }}" class="flex items-center space-x-2">
                     <div class="w-8 h-8 rounded-lg bg-emerald-600 flex items-center justify-center text-white">
@@ -110,10 +110,10 @@
                 </a>
                 <form action="{{ route('logout') }}" method="POST">
                     @csrf
-                    <button type="submit" class="px-3 py-1 border border-slate-200 text-xs rounded-lg text-slate-700">Keluar</button>
+                    <button type="submit" class="px-3 py-1 border border-pink-200 bg-white text-xs rounded-lg text-slate-700">Keluar</button>
                 </form>
             </div>
-            <div class="border-t border-slate-200 px-4 py-2 bg-slate-50 flex items-center justify-between text-xs font-medium overflow-x-auto space-x-3">
+            <div class="border-t border-pink-200 px-4 py-2 bg-pink-100/70 flex items-center justify-between text-xs font-medium overflow-x-auto space-x-3">
                 <a href="{{ route('admin.dashboard') }}" class="{{ request()->routeIs('admin.dashboard') ? 'text-emerald-700 font-semibold' : 'text-slate-600' }}">Dashboard</a>
                 <a href="{{ route('admin.submissions') }}" class="{{ request()->routeIs('admin.submissions*') ? 'text-emerald-700 font-semibold' : 'text-slate-600' }}">Verifikasi ({{ $pendingSubmissionsBadge }})</a>
                 <a href="{{ route('admin.redemptions') }}" class="{{ request()->routeIs('admin.redemptions*') ? 'text-emerald-700 font-semibold' : 'text-slate-600' }}">Penukaran ({{ $pendingRedemptionsBadge }})</a>
