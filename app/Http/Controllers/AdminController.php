@@ -48,6 +48,41 @@ class AdminController extends Controller
             ->take(5)
             ->get();
 
+        // Data Chart: Tren 7 hari terakhir
+        $days = collect(range(6, 0))->map(fn (int $offset) => now()->subDays($offset)->startOfDay());
+        $startDate = $days->first();
+
+        $dailySubmissions = WasteSubmission::where('created_at', '>=', $startDate)
+            ->get(['created_at'])
+            ->groupBy(fn ($row) => $row->created_at->format('Y-m-d'))
+            ->map->count();
+
+        $dailyRedemptions = PointRedemption::where('created_at', '>=', $startDate)
+            ->get(['created_at'])
+            ->groupBy(fn ($row) => $row->created_at->format('Y-m-d'))
+            ->map->count();
+
+        $chartTrendLabels = $days->map(fn ($date) => $date->translatedFormat('d M'))->values();
+        $chartTrendSubmissions = $days->map(fn ($date) => (int) ($dailySubmissions[$date->format('Y-m-d')] ?? 0))->values();
+        $chartTrendRedemptions = $days->map(fn ($date) => (int) ($dailyRedemptions[$date->format('Y-m-d')] ?? 0))->values();
+
+        // Data Chart: Status setoran & distribusi grade (approved)
+        $submissionStatusCounts = [
+            'pending' => $pendingSubmissionsCount,
+            'approved' => WasteSubmission::where('status', 'approved')->count(),
+            'rejected' => WasteSubmission::where('status', 'rejected')->count(),
+        ];
+
+        $gradeCountsRaw = WasteSubmission::where('status', 'approved')
+            ->whereNotNull('grade')
+            ->selectRaw('grade, COUNT(*) as total')
+            ->groupBy('grade')
+            ->pluck('total', 'grade');
+
+        $gradeDistribution = collect(['A', 'B', 'C', 'D'])
+            ->mapWithKeys(fn (string $grade) => [$grade => (int) ($gradeCountsRaw[$grade] ?? 0)])
+            ->all();
+
         return view('admin.dashboard', compact(
             'totalPeserta',
             'pendingSubmissionsCount',
@@ -56,7 +91,12 @@ class AdminController extends Controller
             'totalKalengGramsCollected',
             'totalCirculatingPoints',
             'pendingSubmissions',
-            'pendingRedemptions'
+            'pendingRedemptions',
+            'chartTrendLabels',
+            'chartTrendSubmissions',
+            'chartTrendRedemptions',
+            'submissionStatusCounts',
+            'gradeDistribution'
         ));
     }
 
